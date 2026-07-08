@@ -12,6 +12,8 @@ allowed-tools: Read, Write, Edit, Bash, Grep, Glob, WebSearch
 argument-hint: "[script.py] [--quick] [--smp N]"
 ---
 
+> English | [中文](SKILL.zh-CN.md)
+
 # XPLOR-NIH Structure Refinement
 
 Set `XPLOR_DIR` to your XPLOR-NIH installation path. The binary is at

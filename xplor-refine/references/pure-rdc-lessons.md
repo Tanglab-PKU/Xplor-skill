@@ -1,3 +1,5 @@
+> English | [中文](pure-rdc-lessons.zh-CN.md)
+
 # XPLOR-NIH Pure RDC Refinement: Lessons Learned
 
 ## Core Principle

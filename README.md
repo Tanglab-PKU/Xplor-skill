@@ -1,5 +1,7 @@
 # Xplor-skill
 
+> English | [中文](README.zh-CN.md)
+
 Claude Code skills for XPLOR-NIH NMR structure refinement. Two complementary
 skills that turn Claude into an expert XPLOR-NIH assistant.
 
@@ -52,15 +54,16 @@ export XPLOR_DIR=/path/to/your/xplor-nih
 
 ```
 Xplor-skill/
-├── README.md
+├── README.md / README.zh-CN.md
 ├── xplor-nih/
-│   ├── SKILL.md              # API reference skill
+│   ├── SKILL.md / SKILL.zh-CN.md   # API reference skill
 │   └── references/
-│       └── potlist.md        # Quick PotList construction reference
+│       └── potlist.md              # Quick PotList construction reference
 ├── xplor-refine/
-│   ├── SKILL.md              # Iterative workflow skill
+│   ├── SKILL.md / SKILL.zh-CN.md   # Iterative workflow skill
 │   └── references/
-│       └── pure-rdc-lessons.md  # Pure RDC refinement lessons (quantitative)
+│       ├── pure-rdc-lessons.md     # Pure RDC lessons (quantitative)
+│       └── pure-rdc-lessons.zh-CN.md
 └── examples/
     └── (example scripts)
 ```

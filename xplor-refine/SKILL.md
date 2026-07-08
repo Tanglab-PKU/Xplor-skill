@@ -19,6 +19,8 @@ allowed-tools: Read, Write, Edit, Bash, Grep, Glob
 argument-hint: "[phase] [script.py] [--quick] [--ensemble N]"
 ---
 
+> English | [中文](SKILL.zh-CN.md)
+
 # XPLOR Iterative Refinement Workflow
 
 ## Overview
