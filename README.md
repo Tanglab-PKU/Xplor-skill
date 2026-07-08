@@ -58,7 +58,9 @@ Xplor-skill/
 │   └── references/
 │       └── potlist.md        # Quick PotList construction reference
 ├── xplor-refine/
-│   └── SKILL.md              # Iterative workflow skill
+│   ├── SKILL.md              # Iterative workflow skill
+│   └── references/
+│       └── pure-rdc-lessons.md  # Pure RDC refinement lessons (quantitative)
 └── examples/
     └── (example scripts)
 ```
@@ -75,6 +77,11 @@ XPLOR refinement scripts:
 5. **Change one thing at a time** — makes attribution possible
 6. **Parallel exploration branches** — try different parameter regimes simultaneously
 7. **XPLOR version matters** — RDC+AvePot correct in 3.4, wrong in 3.8
+
+Additional lessons from pure RDC refinement (Ubiquitin, Pf1+bicelle):
+- **200K annealing** for folded starts without NOEs (not 3000K or even 500K)
+- **Differentiate RDC weights** per alignment medium in combined runs
+- **Pure RDC ensemble is not viable** on XPLOR 3.8 — see `xplor-refine/references/pure-rdc-lessons.md`
 
 ## Server-Specific Notes
 

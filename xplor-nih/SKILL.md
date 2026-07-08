@@ -264,8 +264,41 @@ potList.append(RAPPot("rap", "name CA or name C or name N", tol=0.5))
 ```
 
 ### AveType
-- `esim.setAveType('sum')` — observable = sum over w_i x calc_i (common for RDC)
-- `esim.setAveType('ave')` — observable = average over members
+
+`setAveType()` is a **per-pot method** for observable pots (RDC, NOE, PRE),
+NOT a global setting for AvePot-wrapped energy terms. Energy terms always
+use `E = Σ w_i × E_i` (weighted sum over members).
+
+| AveType | Meaning | Used By |
+|---------|---------|---------|
+| `sum` | Σ w_i × calc_i | RDC (default), NOE |
+| `ave` / `average` | Mean over members | NOE |
+| `pairwise` | Pairwise | RDC |
+| `center` | Center position | EEFx, NOE |
+| `shortest` / `closest` | Minimum distance | NOE |
+| `r-6` | r⁻⁶ weighted | PRE |
+
+Default ensemble weights (unset) are likely `[1.0, 1.0]`, which can double
+the energy of AvePot-wrapped terms.
+
+### Ensemble Caveats (XPLOR 3.8, Pure RDC)
+
+The pattern above (RDC not in AvePot, `setEnsembleDa/Rh` + `esim.sync`) works
+for GB3-style scripts with NOE restraints and standard XPLOR terms only.
+
+For scripts using **RepelPot, torsionDB, or HBPot** without NOEs:
+- `setEnsembleDa/Rh` + `esim.sync()` may **core dump**
+- AvePot-wrapped BOND/ANGL/IMPR/VDW are API-required but cause ~100× energy
+  inflation because AvePot's subSim does not retain force field parameters
+- **Pure RDC ensemble is not viable on XPLOR 3.8** — use single-structure
+  refinement instead (see `xplor-refine` skill, Pure RDC section)
+
+A working ensemble alternative with NOE+RDC (from `refine2Ex.py`):
+- Wrap RDC, torsionDB, HBPot in AvePot; use `initNBond` + `AvePot(VDW)` not RepelPot
+- RAPPot tol=10; do NOT use setEnsembleDa/Rh or tensorPots
+- Skip `fixupCovalentGeom` when using initNBond; always pass `axis=` to create_VarTensor
+- `updatePseudoAtoms()` after setFreedom, before torsionTopology
+- StaticRamp strings must be single-line (multiline causes IndentationError via exec)
 
 ## Example Scripts (from XPLOR-NIH distribution)
 
@@ -285,18 +318,30 @@ Located in `$XPLOR_DIR/eginput/`:
 
 - **`initNBond` + `initParams`** can duplicate VDW parameters. Prefer `RepelPot` or ensure only one loads VDW.
 - **`protocol.loadPDB(deleteUnknownAtoms=True)`** removes atoms from PSF — subsequent `initCoords` of that PDB will get 9999 coords for missing atoms.
-- **`fixupCovalentGeom(useVDW=1)`** may conflict with later `initNBond` calls.
+- **`fixupCovalentGeom(useVDW=1)`** may conflict with later `initNBond` calls. In ensemble mode with initNBond, skip fixupCovalentGeom entirely.
 - **Ensemble MUST start from pre-refined structure** — NOEs should already be satisfied.
 - **RDC in ensemble mode** (XPLOR >= 3.8): never wrap in AvePot; use tensor's built-in `setEnsembleDa/Rh`.
 - **RDC in ensemble mode** (XPLOR <= 3.4): must wrap in AvePot; built-in ensemble averaging does not exist.
+- **Pure RDC + ensemble on XPLOR 3.8**: not viable — AvePot subSim parameter inheritance fails. See xplor-refine skill.
+- **StaticRamp multiline strings**: cause IndentationError when exec'd by runAction — use single-line only.
+- **create_VarTensor without axis**: causes singular D matrix in ensemble mode — always pass axis from addAxisAtoms.
 
 ## Post-Run Analysis
 
 After refinement completes, analyze results:
 - Check `out/SCRIPT_ave.pdb` for the averaged structure
 - Check per-structure PDBs in `out/`
+- Read energy-sorted rankings from the **end** of `.sa.stats` (sort energy column)
 - Run `analyze.py` for violation/energy statistics
 - Best structures have lowest total energy + fewest violations
+
+### .sa File Format Notes
+
+XPLOR `.sa` output uses non-standard PDB: chain ID is space (col 22), segment ID
+at cols 73-76, no element column, ANI pseudoatoms at resid 5000. For PyMOL or
+external tools, convert to standard PDB (chain=A, fix element column, remove ANI,
+add HELIX/SHEET from RCSB reference). See `xplor-refine` skill or
+`xplor-refine/references/pure-rdc-lessons.md` for the full conversion pattern.
 
 ## When Writing or Modifying Scripts
 

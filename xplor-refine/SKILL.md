@@ -82,6 +82,14 @@ never the reverse:
 | Rg ramp end | 0.5–1.0 | Avoid compressing flexible tails | Structure expands beyond expected Rg |
 | Annealing init_t | 3000K | Need kinetic energy to escape local minima | Structures too divergent (RMSD > 4 A to average) |
 
+**Exception — folded starting structure with pure RDC refinement:**
+The 3000K default only works when NOE distance restraints can "catch" the
+structure as it re-folds. When refining a pre-folded structure (e.g., crystal
+structure) with RDC-only restraints, high temperature melts secondary structure
+that RDCs alone cannot rebuild. **Start at 200K** (optimal) or 500K at most.
+kT ≈ 0.4 kcal/mol at 200K — below backbone H-bond strength (2–6 kcal/mol) but
+sufficient for local peptide-plane adjustments. See [Pure RDC Refinement](#pure-rdc-refinement-no-noe-restraints).
+
 The canonical RAPPot path: **4 → 10 → 0.5**. tol=4 was too tight early,
 tol=10 was too loose, tol=0.5 was the final answer reached after observing
 member behavior. Don't jump straight to the tightest value — watch what
@@ -127,6 +135,13 @@ Criteria for picking the next starting structure:
 
 Adopt a naming convention like `round3_struct42.pdb` to keep provenance
 traceable.
+
+**Exception — pure RDC at 200K:** starting-structure iteration does NOT help.
+At 200K the structure is already at local equilibrium after round 1; restarting
+from the best output only re-samples the same basin (CA RMSD can worsen).
+At high temperature (e.g. 3000K with NOEs), each round re-folds and explores new
+space — iteration is effective there. For pure RDC at 200K, change constraint
+conditions (per-medium RDC weights, repel strength) instead of starting coords.
 
 ### Principle 5: Change One Thing at a Time
 
@@ -447,6 +462,55 @@ grep -E "Q.*factor|R.*factor|correlation" output.out
 - **VDW energy large positive**: bad atomic clashes; check starting structure geometry.
 - **"Powell::step: irregular exit: Line search abandoned"**: COMMON AND NON-FATAL. These warnings appear during energy minimization and do NOT indicate a problem. The run is successful as long as PDB output files are written and the temperature reaches ~0K.
 
+#### Critical: RMSD Interpretation
+
+XPLOR's `StructureLoop` reports TWO types of RMSD:
+- **"fit RMSD"**: RMSD of fit atoms to the **ensemble average** (measures precision)
+- **"comparison RMSD"**: RMSD of comparison atoms to the ensemble average
+
+**Neither is RMSD to the starting structure.** Always compute RMSD to the
+starting structure separately using Kabsch superposition (e.g., `Bio.PDB.Superimposer`).
+The ensemble-precision RMSD can be < 0.1 Å while the true deviation from the
+starting structure is 4+ Å.
+
+```python
+from Bio.PDB import PDBParser, Superimposer
+parser = PDBParser(QUIET=True)
+start = parser.get_structure('start', 'input/start.pdb')
+ref   = parser.get_structure('ref', 'output/ave.pdb')
+start_ca = sorted([a for a in start.get_atoms() if a.get_name()=='CA'],
+                  key=lambda a: a.get_parent().get_id()[1])
+ref_ca   = sorted([a for a in ref.get_atoms() if a.get_name()=='CA'],
+                  key=lambda a: a.get_parent().get_id()[1])
+sup = Superimposer()
+sup.set_atoms(start_ca, ref_ca)
+sup.apply(ref.get_atoms())
+print('CA RMSD: %.3f A' % sup.rms)
+```
+
+#### Critical: Phi/Psi ≠ Secondary Structure
+
+DSSP and PyMOL assign secondary structure by **backbone H-bond patterns**
+(O(i)···N(i+4) for α-helix, inter-strand O···N for β-sheet), NOT by phi/psi angles.
+A helix can unwind — losing its i→i+4 H-bond register — while individual residues
+remain in the alpha region of Ramachandran space. Always verify:
+
+```python
+# Check alpha helix H-bonds directly
+for i in range(helix_start, helix_end - 4):
+    d = distance(O(i), N(i+4))
+    if d > 3.5:  # BROKEN
+```
+
+Never claim "secondary structure maintained" based solely on phi/psi classification.
+
+#### Three-Metric Evaluation
+
+For pure RDC and multi-medium runs, evaluate **RMSD + H-bond integrity + energy**
+together. Lower TOTAL energy does NOT guarantee better structure — combined
+Pf1+bicelle runs can have higher energy but better CA RMSD because multi-medium
+tension inflates torsionDB/repel terms while improving accuracy.
+
 ### 5.4 Present Results
 
 After analysis, present the user with a clear table:
@@ -531,7 +595,8 @@ before trying something else. Only change ONE parameter at a time.
 run, identify the best output PDB (lowest energy + fewest violations +
 best Q-factor) and use it as the `initCoords` input for the next round.
 This is often the single most effective optimization — more impactful
-than fine-tuning force constants.
+than fine-tuning force constants. **Exception:** pure RDC at 200K — see
+Principle 4 exception above.
 
 **When to branch**: if after 2-3 cycles a parameter regime isn't
 converging, start a parallel exploration branch with different initial
@@ -544,6 +609,13 @@ CDIH violations < 10, RDC Q < 0.3) across multiple rounds with different
 starting structures. If these metrics can't be met in single-structure
 mode, ensemble refinement will not help — the problem is in the
 restraint set or tensor model, not in conformational sampling.
+
+**Pure RDC without NOEs:** ensemble refinement is **not viable** on XPLOR 3.8.
+AvePot-wrapped BOND/ANGL/IMPR/VDW terms inflate energy ~100× due to subSim
+parameter inheritance failure. Exhaust single-structure optimization
+(temperature, differentiated per-medium RDC weights) first. See
+[Ensemble Caveats for Pure RDC](#ensemble-caveats-for-pure-rdc) and
+`references/pure-rdc-lessons.md` for the full debugging record.
 
 ---
 
@@ -590,3 +662,158 @@ The `-i` flag may leak through the XPLOR wrapper into the script's argument pars
 # WRONG: xplor -py -i script.py
 # RIGHT: xplor -py script.py
 ```
+
+---
+
+## Pure RDC Refinement (No NOE Restraints)
+
+When only RDC data is available (no NOE distance restraints), the protocol
+must be fundamentally different from standard NMR refinement. RDCs constrain
+bond vector **orientations** but not atomic **positions** — a folded starting
+structure will unravel unless secondary structure is explicitly protected.
+
+For the full experimental record (8 production runs, ensemble debugging,
+.sa output), see `references/pure-rdc-lessons.md`.
+
+### The Problem
+
+At standard annealing temperatures (3000K), kT ≈ 6 kcal/mol exceeds backbone
+H-bond strength (2-6 kcal/mol). With NOE distance restraints, the structure
+re-folds as it cools. **Without NOEs, it stays unfolded.** HBPot alone is
+insufficient — it's a statistical potential that knows residue types tend to
+H-bond but doesn't know *which specific pairs* should be paired.
+
+### Protocol Optimization Priority
+
+Based on quantitative comparison of production runs:
+
+| Priority | Optimization | Expected Gain | Status |
+|----------|-------------|:------------:|--------|
+| 1 | Lower temperature (500→200K) | CA RMSD: 4→1.3 Å | Confirmed |
+| 2 | Differentiate RDC weights per medium | bicell RMS −30% | Confirmed |
+| 3 | Tune tensor Da/Rh | Marginal (< 0.05 Å) | Marginal |
+| 4 | Iterate starting structure (200K) | None | Ineffective at 200K |
+| 5 | Ensemble (N=2, pure RDC) | Negative | Not viable on XPLOR 3.8 |
+
+### Recommended Protocol (200K)
+
+For a folded starting structure with 1–2 alignment media:
+
+| Parameter | Single Medium | Two Media | Rationale |
+|-----------|:---:|:---:|-----------|
+| init_t | 200K | 200K | Below H-bond melting point |
+| tempStep | 5K | 5K | Slower cooling for two-media compromise |
+| HBPot scale | 2.5 | 2.5 | Statistical H-bond support |
+| Explicit HB restraints | 10→50 (soft) | 10→50 (soft) | Maintain specific register |
+| torsionDB | 0.01→0.5 | 0.01→0.5 | Ramachandran bias |
+| RDC scale (single) | 0.2→4.0 | — | Single ramp |
+| RDC scale (under-fit medium) | — | 0.2→6.0 | Give more weight to medium with higher violations in combined mode |
+| RDC scale (other medium) | — | 0.2→3.0 | Reduce weight on already-fit medium |
+| Repel scale | 0.004→4 | 0.004→6 | Stronger repel for two-media tension |
+| High-temp steps | 15000 | 15000 | Extended sampling |
+| Cooling steps | 300/temp | 300/temp | Sufficient relaxation per step |
+
+**Rule of thumb for two media:** if one medium's RDC RMS increases significantly
+in combined mode vs. single-medium mode, give it a proportionally larger ramp
+endpoint (e.g. 4.0→6.0 for under-fit, 4.0→3.0 for already-fit).
+
+### Generating Explicit H-bond Restraints
+
+Extract O...N distances from the starting PDB for known secondary structure:
+
+```python
+# Alpha helix: O(i) -> N(i+4) for i in helix_start..helix_end-4
+# Beta sheet: inter-strand O...N pairs within 3.5 A
+# Write XPLOR NOE table: assign (sel1) (sel2) d d+ d-
+```
+
+Load in refinement script:
+```python
+from noePotTools import create_NOEPot
+hb_explicit = create_NOEPot("hb_explicit", "hbond_restraints.tbl")
+hb_explicit.setPotType("soft")
+hb_explicit.setScale(10)
+potList.append(hb_explicit)
+rampedParams.append(MultRamp(10, 50, "hb_explicit.setScale( VALUE )"))
+```
+
+### Validation Checklist
+
+After each run, verify ALL of these (not just RDC Q-factors):
+
+- [ ] CA RMSD to starting structure (Kabsch superposition) — NOT XPLOR fit RMSD
+- [ ] Alpha helix H-bonds: O(i) → N(i+4) distances < 3.5 Å
+- [ ] Beta sheet H-bonds: inter-strand O···N distances < 3.5 Å
+- [ ] Per-residue phi/psi compared to starting (angular difference)
+- [ ] RDC Q-factor / RMS per medium
+- [ ] Tensor Da/Rh convergence (sign and magnitude)
+- [ ] Covalent geometry: BOND < 100, ANGL < 5/residue, IMPR < 5/residue
+
+### XPLOR Gotchas (Pure RDC)
+
+- **NOE table format**: `assign (sel1) (sel2) dist dplus dminus` — NOT d_low d_high force
+- **Repel minimum**: protein-4.0 requires `repel >= 1.0` in `initRepel()`
+- **StaticRamp strings**: single-line only. Multiline strings cause `IndentationError`
+  because `simulationTools.runAction()` calls `exec()` on them.
+- **loadPDB vs initCoords**: `loadPDB()` regenerates PSF internally. When PSF already
+  exists, use `initStruct()` + `initCoords()` separately to avoid atom name mismatches.
+- **Tensor pseudoatoms**: multiple media need unique pseudoatom resids. Use
+  `addAxisAtoms(resid=N)` before `create_VarTensor(axis=(segid, N))`.
+- **Dihedral sign**: use `math.atan2(sin, cos)` not `atan2(-sin, cos)`. Verify:
+  right-handed alpha-helix should show phi ≈ -60°, psi ≈ -45°.
+- **averageTopFraction**: with N=2 quick tests and topFraction=0.5, only 1 structure
+  appears in the average stats. Both structure PDBs are still written to disk.
+
+---
+
+## Ensemble Caveats for Pure RDC
+
+The standard ensemble path (`setEnsembleDa/Rh` + `esim.sync()`, RDC not in AvePot)
+**crashes or fails** when combined with custom Python potentials (RepelPot,
+torsionDB, HBPot) on XPLOR 3.8 without NOE restraints.
+
+A working alternative pattern (from `refine2Ex.py`, requires NOE+RDC) differs:
+
+| Design Choice | xplor-nih Skill Path | refine2Ex.py Path |
+|---------------|:---:|:---:|
+| RDC | Do NOT wrap in AvePot (3.8) | Wrap in AvePot |
+| Tensor | setEnsembleDa/Rh + esim.sync | Neither |
+| Nonbonded | RepelPot | initNBond + AvePot(VDW) |
+| RAPPot tol | 0.5 | 10 (very loose) |
+| torsionDB/HBPot | Unwrapped | Wrapped in AvePot |
+
+For **pure RDC on XPLOR 3.8**, ensemble is not viable regardless of pattern:
+`AvePot(XplorPot("BOND"))` is API-required in ensemble mode, but AvePot's subSim
+does not retain force field parameters during dynamics (~100× energy inflation,
+confirmed unfixable without C++ changes). Decision matrix:
+
+| Condition | Ensemble Viable? |
+|-----------|:---:|
+| Has NOE + RDC restraints | Yes — follow refine2Ex.py or GB3 example |
+| Pure RDC, no NOEs | **No** on XPLOR 3.8 |
+| fixupCovalentGeom + initNBond | Never combine in ensemble mode |
+| StaticRamp strings | Single-line only |
+| create_VarTensor | Always pass `axis=` from addAxisAtoms |
+| updatePseudoAtoms | After setFreedom, before torsionTopology |
+
+---
+
+## XPLOR .sa → Standard PDB Output
+
+After StructureLoop, energy-sorted rankings appear at the **end** of the
+`.sa.stats` file. Read top N structures from there — no need to parse
+individual `.sa` files.
+
+XPLOR `.sa` files use non-standard PDB format (chain ID is space, segment ID
+at cols 73-76, no element column, ANI pseudoatoms at resid 5000). For PyMOL
+compatibility, apply these fixes to every ATOM line:
+
+1. Set chain ID (col 22) to "A"
+2. Replace segment ID (cols 73-76) with spaces
+3. Set element (cols 77-78) right-justified from atom name
+4. Remove ANI pseudoatoms (resid 5000)
+5. Copy HELIX/SHEET records from a **standard** RCSB PDB (e.g. `1D3Z.pdb`) —
+   NOT from CHARMM-generated PDBs, which also lack secondary structure records
+
+See `references/pure-rdc-lessons.md` for complete output script pattern and
+troubleshooting table.
